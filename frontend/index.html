@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>考研调剂信息聚合平台</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+        .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        .card-hover { transition: all 0.2s ease; }
+        .card-hover:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(0,0,0,0.1); }
+        .badge-985 { background: #fef3c7; color: #92400e; }
+        .badge-211 { background: #dbeafe; color: #1e40af; }
+        .badge-syl { background: #dcfce7; color: #166534; }
+        .badge-pub { background: #f3f4f6; color: #4b5563; }
+        .fade-enter-active, .fade-leave-active { transition: opacity 0.3s ease; }
+        .fade-enter-from, .fade-leave-to { opacity: 0; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div id="app">
+        <!-- Header -->
+        <header class="gradient-bg text-white py-6 px-4 shadow-lg">
+            <div class="max-w-7xl mx-auto">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h1 class="text-2xl font-bold">🎓 考研调剂信息聚合</h1>
+                        <p class="text-purple-100 mt-1 text-sm">聚合全国高校调剂信息 · 助力考研上岸</p>
+                    </div>
+                    <div class="flex gap-3">
+                        <button @click="showSubscription = true" 
+                                class="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg text-sm font-medium transition">
+                            🔔 订阅通知
+                        </button>
+                        <button @click="loadData" 
+                                class="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg text-sm font-medium transition">
+                            🔄 刷新
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Stats Bar -->
+        <div class="bg-white border-b">
+            <div class="max-w-7xl mx-auto px-4 py-3">
+                <div class="flex items-center gap-6 text-sm">
+                    <span class="text-gray-500">共 <strong class="text-purple-600">{{ stats.total_adjustments || 0 }}</strong> 条调剂信息</span>
+                    <span class="text-gray-400">|</span>
+                    <span class="text-gray-500">覆盖 <strong class="text-purple-600">{{ stats.total_schools || 0 }}</strong> 所高校</span>
+                    <span class="text-gray-400">|</span>
+                    <span class="text-gray-500"><strong class="text-purple-600">{{ stats.total_majors || 0 }}</strong> 个专业</span>
+                    <span class="flex-1"></span>
+                    <span v-if="stats.by_school_level" class="flex gap-3">
+                        <span class="badge-985 px-2 py-0.5 rounded text-xs">985: {{ stats.by_school_level['985'] || 0 }}</span>
+                        <span class="badge-211 px-2 py-0.5 rounded text-xs">211: {{ stats.by_school_level['211'] || 0 }}</span>
+                        <span class="badge-syl px-2 py-0.5 rounded text-xs">双一流: {{ stats.by_school_level['双一流'] || 0 }}</span>
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Content -->
+        <main class="max-w-7xl mx-auto px-4 py-6">
+            <!-- Filters -->
+            <div class="bg-white rounded-xl shadow-sm p-4 mb-6">
+                <div class="flex flex-wrap gap-4 items-center">
+                    <div class="flex-1 min-w-64">
+                        <input v-model="searchKeyword" 
+                               @input="debounceSearch"
+                               type="text" 
+                               placeholder="搜索学校、专业、关键词..."
+                               class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent">
+                    </div>
+                    <select v-model="filterLevel" @change="loadData" 
+                            class="px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                        <option value="">全部层次</option>
+                        <option value="985">985高校</option>
+                        <option value="211">211高校</option>
+                        <option value="双一流">双一流</option>
+                        <option value="普本">普通本科</option>
+                    </select>
+                    <select v-model="filterMajor" @change="loadData"
+                            class="px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500">
+                        <option value="">全部专业</option>
+                        <option v-for="m in majors" :key="m" :value="m">{{ m }}</option>
+                    </select>
+                    <button @click="resetFilters" 
+                            class="text-gray-500 hover:text-gray-700 text-sm">
+                        重置
+                    </button>
+                </div>
+            </div>
+
+            <!-- Loading -->
+            <div v-if="loading" class="text-center py-12">
+                <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600 mx-auto"></div>
+                <p class="text-gray-500 mt-4">加载中...</p>
+            </div>
+
+            <!-- Empty -->
+            <div v-else-if="adjustments.length === 0" class="text-center py-12 bg-white rounded-xl">
+                <div class="text-6xl mb-4">📭</div>
+                <p class="text-gray-500">暂无符合条件的调剂信息</p>
+                <button @click="seedData" class="mt-4 text-purple-600 hover:text-purple-700">
+                    填充测试数据
+                </button>
+            </div>
+
+            <!-- List -->
+            <div v-else class="grid gap-4">
+                <div v-for="item in adjustments" 
+                     :key="item.id"
+                     class="bg-white rounded-xl shadow-sm p-5 card-hover cursor-pointer"
+                     @click="showDetail(item)">
+                    <div class="flex items-start justify-between">
+                        <div class="flex-1">
+                            <div class="flex items-center gap-2 mb-2">
+                                <span v-if="item.school_level === '985'" class="badge-985 px-2 py-0.5 rounded text-xs font-medium">985</span>
+                                <span v-else-if="item.school_level === '211'" class="badge-211 px-2 py-0.5 rounded text-xs font-medium">211</span>
+                                <span v-else-if="item.school_level === '双一流'" class="badge-syl px-2 py-0.5 rounded text-xs font-medium">双一流</span>
+                                <span v-else class="badge-pub px-2 py-0.5 rounded text-xs font-medium">普本</span>
+                                <h3 class="font-semibold text-gray-900">{{ item.school }}</h3>
+                            </div>
+                            <div class="flex items-center gap-4 text-sm text-gray-600">
+                                <span>📚 {{ item.major }}</span>
+                                <span v-if="item.major_code">{{ item.major_code }}</span>
+                                <span v-if="item.quota">👥 名额: <strong class="text-green-600">{{ item.quota }}</strong></span>
+                            </div>
+                            <p v-if="item.requirements" class="text-gray-500 text-sm mt-2 line-clamp-2">
+                                {{ item.requirements }}
+                            </p>
+                        </div>
+                        <div class="text-right ml-4">
+                            <div v-if="item.deadline" class="text-sm">
+                                <span :class="isExpired(item.deadline) ? 'text-red-500' : 'text-orange-500'">
+                                    {{ isExpired(item.deadline) ? '已截止' : '截止' }}
+                                </span>
+                                <div class="font-medium">{{ formatDate(item.deadline) }}</div>
+                            </div>
+                            <a :href="item.source_url" 
+                               @click.stop
+                               target="_blank"
+                               class="text-purple-600 hover:text-purple-700 text-sm mt-2 inline-block">
+                                查看原文 →
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pagination -->
+            <div v-if="hasMore" class="text-center mt-6">
+                <button @click="loadMore" 
+                        class="bg-white px-6 py-2 rounded-lg shadow-sm hover:shadow-md transition text-gray-600">
+                    加载更多
+                </button>
+            </div>
+        </main>
+
+        <!-- Detail Modal -->
+        <div v-if="selectedItem" 
+             class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+             @click.self="selectedItem = null">
+            <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+                <div class="p-6">
+                    <div class="flex items-start justify-between mb-4">
+                        <div>
+                            <div class="flex items-center gap-2 mb-2">
+                                <span v-if="selectedItem.school_level === '985'" class="badge-985 px-2 py-0.5 rounded text-xs font-medium">985</span>
+                                <span v-else-if="selectedItem.school_level === '211'" class="badge-211 px-2 py-0.5 rounded text-xs font-medium">211</span>
+                                <h2 class="text-xl font-bold">{{ selectedItem.school }}</h2>
+                            </div>
+                            <p class="text-gray-600">{{ selectedItem.major }}</p>
+                        </div>
+                        <button @click="selectedItem = null" class="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
+                    </div>
+                    
+                    <div class="space-y-4">
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="bg-gray-50 p-3 rounded-lg">
+                                <div class="text-gray-500 text-sm">专业代码</div>
+                                <div class="font-medium">{{ selectedItem.major_code || '-' }}</div>
+                            </div>
+                            <div class="bg-gray-50 p-3 rounded-lg">
+                                <div class="text-gray-500 text-sm">调剂名额</div>
+                                <div class="font-medium text-green-600">{{ selectedItem.quota || '-' }}</div>
+                            </div>
+                            <div class="bg-gray-50 p-3 rounded-lg">
+                                <div class="text-gray-500 text-sm">截止时间</div>
+                                <div class="font-medium" :class="isExpired(selectedItem.deadline) ? 'text-red-500' : ''">
+                                    {{ selectedItem.deadline ? formatDate(selectedItem.deadline) : '-' }}
+                                </div>
+                            </div>
+                            <div class="bg-gray-50 p-3 rounded-lg">
+                                <div class="text-gray-500 text-sm">发布时间</div>
+                                <div class="font-medium">{{ selectedItem.published_at ? formatDate(selectedItem.published_at) : '-' }}</div>
+                            </div>
+                        </div>
+                        
+                        <div v-if="selectedItem.contact" class="bg-blue-50 p-4 rounded-lg">
+                            <div class="text-blue-800 font-medium mb-1">📞 联系方式</div>
+                            <div class="text-blue-700">{{ selectedItem.contact }}</div>
+                        </div>
+                        
+                        <div v-if="selectedItem.requirements">
+                            <div class="font-medium text-gray-700 mb-2">📋 调剂要求</div>
+                            <div class="text-gray-600 bg-gray-50 p-4 rounded-lg">{{ selectedItem.requirements }}</div>
+                        </div>
+                        
+                        <a :href="selectedItem.source_url" 
+                           target="_blank"
+                           class="block w-full bg-purple-600 hover:bg-purple-700 text-white text-center py-3 rounded-lg font-medium transition">
+                            查看官方原文
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Subscription Modal -->
+        <div v-if="showSubscription" 
+             class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+             @click.self="showSubscription = false">
+            <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl">
+                <div class="p-6">
+                    <h2 class="text-xl font-bold mb-4">🔔 订阅调剂通知</h2>
+                    <p class="text-gray-600 text-sm mb-4">填写邮箱，当有新的调剂信息时我们会第一时间通知您。</p>
+                    
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">邮箱 *</label>
+                            <input v-model="subEmail" type="email" 
+                                   class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500"
+                                   placeholder="your@email.com">
+                        </div>
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">关注专业</label>
+                            <input v-model="subMajor" type="text" 
+                                   class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500"
+                                   placeholder="如：计算机、软件工程">
+                        </div>
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">学校层次</label>
+                            <select v-model="subLevel" class="w-full px-4 py-2 border rounded-lg">
+                                <option value="">不限</option>
+                                <option value="985">985</option>
+                                <option value="211">211</option>
+                                <option value="双一流">双一流</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">关键词</label>
+                            <input v-model="subKeywords" type="text" 
+                                   class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500"
+                                   placeholder="如：人工智能、大数据">
+                        </div>
+                    </div>
+                    
+                    <div class="flex gap-3 mt-6">
+                        <button @click="showSubscription = false"
+                                class="flex-1 px-4 py-2 border rounded-lg text-gray-600 hover:bg-gray-50">
+                            取消
+                        </button>
+                        <button @click="createSubscription"
+                                class="flex-1 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700">
+                            订阅
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Toast -->
+        <div v-if="toast" 
+             :class="toast.type === 'success' ? 'bg-green-500' : 'bg-red-500'"
+             class="fixed bottom-4 right-4 text-white px-6 py-3 rounded-lg shadow-lg z-50">
+            {{ toast.message }}
+        </div>
+    </div>
+
+    <script>
+    const { createApp, ref, onMounted, computed } = Vue;
+
+    createApp({
+        setup() {
+            const API = 'http://localhost:8010/api';
+            
+            const adjustments = ref([]);
+            const majors = ref([]);
+            const stats = ref({});
+            const loading = ref(true);
+            const hasMore = ref(true);
+            
+            const searchKeyword = ref('');
+            const filterLevel = ref('');
+            const filterMajor = ref('');
+            
+            const offset = ref(0);
+            const limit = 20;
+            
+            const selectedItem = ref(null);
+            const showSubscription = ref(false);
+            
+            const subEmail = ref('');
+            const subMajor = ref('');
+            const subLevel = ref('');
+            const subKeywords = ref('');
+            
+            const toast = ref(null);
+
+            let searchTimeout;
+
+            const debounceSearch = () => {
+                clearTimeout(searchTimeout);
+                searchTimeout = setTimeout(() => {
+                    offset.value = 0;
+                    loadData();
+                }, 500);
+            };
+
+            const loadData = async () => {
+                loading.value = true;
+                try {
+                    const params = new URLSearchParams({
+                        limit: limit,
+                        offset: offset.value,
+                    });
+                    if (searchKeyword.value) params.append('keyword', searchKeyword.value);
+                    if (filterLevel.value) params.append('school_level', filterLevel.value);
+                    if (filterMajor.value) params.append('major', filterMajor.value);
+
+                    const [adjRes, majRes, statRes] = await Promise.all([
+                        fetch(`${API}/adjustments?${params}`),
+                        fetch(`${API}/majors`),
+                        fetch(`${API}/stats`)
+                    ]);
+
+                    const adjData = await adjRes.json();
+                    const majData = await majRes.json();
+                    const statData = await statRes.json();
+
+                    if (offset.value === 0) {
+                        adjustments.value = adjData;
+                    } else {
+                        adjustments.value.push(...adjData);
+                    }
+                    hasMore.value = adjData.length === limit;
+                    
+                    majors.value = majData;
+                    stats.value = statData;
+                } catch (e) {
+                    console.error('Load error:', e);
+                }
+                loading.value = false;
+            };
+
+            const loadMore = () => {
+                offset.value += limit;
+                loadData();
+            };
+
+            const resetFilters = () => {
+                searchKeyword.value = '';
+                filterLevel.value = '';
+                filterMajor.value = '';
+                offset.value = 0;
+                loadData();
+            };
+
+            const seedData = async () => {
+                try {
+                    await fetch(`${API}/seed`, { method: 'POST' });
+                    showToast('测试数据已填充', 'success');
+                    loadData();
+                } catch (e) {
+                    showToast('填充失败', 'error');
+                }
+            };
+
+            const showDetail = (item) => {
+                selectedItem.value = item;
+            };
+
+            const createSubscription = async () => {
+                if (!subEmail.value) {
+                    showToast('请填写邮箱', 'error');
+                    return;
+                }
+                try {
+                    await fetch(`${API}/subscriptions`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            email: subEmail.value,
+                            major: subMajor.value || null,
+                            school_level: subLevel.value || null,
+                            keywords: subKeywords.value || null
+                        })
+                    });
+                    showToast('订阅成功！', 'success');
+                    showSubscription.value = false;
+                    subEmail.value = '';
+                    subMajor.value = '';
+                    subLevel.value = '';
+                    subKeywords.value = '';
+                } catch (e) {
+                    showToast('订阅失败', 'error');
+                }
+            };
+
+            const formatDate = (dateStr) => {
+                if (!dateStr) return '-';
+                const d = new Date(dateStr);
+                return `${d.getMonth() + 1}月${d.getDate()}日`;
+            };
+
+            const isExpired = (dateStr) => {
+                if (!dateStr) return false;
+                return new Date(dateStr) < new Date();
+            };
+
+            const showToast = (message, type = 'success') => {
+                toast.value = { message, type };
+                setTimeout(() => { toast.value = null; }, 3000);
+            };
+
+            onMounted(loadData);
+
+            return {
+                adjustments, majors, stats, loading, hasMore,
+                searchKeyword, filterLevel, filterMajor,
+                selectedItem, showSubscription,
+                subEmail, subMajor, subLevel, subKeywords, toast,
+                debounceSearch, loadData, loadMore, resetFilters, 
+                seedData, showDetail, createSubscription, formatDate, isExpired
+            };
+        }
+    }).mount('#app');
+    </script>
+</body>
+</html>
